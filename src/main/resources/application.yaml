@@ -1,0 +1,53 @@
+spring:
+  application:
+    name: ${APP_NAME}
+  
+  # MongoDB Configuration
+  mongodb:
+    uri: ${MONGODB_URI}
+    database: ${MONGODB_DATABASE}
+  data:
+    mongodb:
+      auto-index-creation: true
+
+  # Jackson JSON Configuration (Jackson 3.x for Spring Boot 4.0)
+  jackson:
+    default-property-inclusion: non_null
+
+  # Spring Security Configuration
+  security:
+    user:
+      name: ${SECURITY_USER_NAME}
+      password: ${SECURITY_USER_PASSWORD}
+
+# Actuator Configuration
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: when-authorized
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+# Server Configuration
+server:
+  port: ${SERVER_PORT}
+  error:
+    include-message: always
+    include-binding-errors: always
+
+# JWT Configuration
+jwt:
+  secret: ${JWT_SECRET}
+  expiration: ${JWT_EXPIRATION}
+
+# Logging Configuration
+logging:
+  level:
+    com.karate.api: ${LOG_LEVEL_APP:DEBUG}
+    org.springframework.security: ${LOG_LEVEL_SECURITY:DEBUG}
+    org.springframework.data.mongodb: ${LOG_LEVEL_MONGODB:DEBUG}
