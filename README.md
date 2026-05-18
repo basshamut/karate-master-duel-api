@@ -1,6 +1,8 @@
-# Karate Cards Master API
+# Karate Master Duel API
 
 API REST para el juego de cartas táctico **Karate Master**, basado en Karate Shotokan. Construida con Kotlin + Spring Boot 4.0 + MongoDB.
+
+Motor de juego completo en Kotlin, sincronizado con el frontend (`engine.js`). Soporta modo multijugador online con lobby, polling de estado y acciones vía HTTP.
 
 ---
 
@@ -11,7 +13,7 @@ API REST para el juego de cartas táctico **Karate Master**, basado en Karate Sh
 | **Kotlin** | 2.2.21 | Lenguaje principal |
 | **Spring Boot** | 4.0.6 | Framework Web |
 | **Spring Security** | 7.x (via Boot 4.0.6) | Autenticación y autorización |
-| **Spring Data MongoDB** | 5.6.5 (driver) | Acceso a datos |
+| **Spring Data MongoDB** | 5.6.5 | Acceso a datos |
 | **JJWT** | 0.12.6 | Tokens JWT |
 | **SpringDoc OpenAPI** | 2.8.6 | Documentación Swagger |
 | **Dotenv Java** | 3.0.2 | Variables de entorno |
@@ -28,7 +30,7 @@ API REST para el juego de cartas táctico **Karate Master**, basado en Karate Sh
 - **Java 21** o superior
 - **Gradle 9.4** (incluido como `gradlew`)
 - **MongoDB** (local o Atlas)
-- **Docker** (opcional, para contenedor de MongoDB o de la app)
+- **Docker** (opcional)
 
 ---
 
@@ -41,8 +43,6 @@ Copia `.env.example` a `.env` y ajusta los valores:
 ```env
 APP_NAME=karate-master-duel-api
 
-# Local: mongodb://localhost:27017
-# Atlas: mongodb+srv://usuario:contraseña@cluster.mongodb.net/
 MONGODB_URI=mongodb://localhost:27017
 MONGODB_DATABASE=karate_cards_master_dev
 
@@ -51,13 +51,15 @@ SECURITY_USER_PASSWORD=admin123
 
 SERVER_PORT=8080
 
-JWT_SECRET=your-super-secret-jwt-key-change-this-in-production-1234567890
+JWT_SECRET=your-super-secret-jwt-key-change-this-in-production
 JWT_EXPIRATION=86400000
 
 LOG_LEVEL_APP=DEBUG
 ```
 
-### 2. MongoDB Local con Docker (alternativa)
+> ⚠️ El archivo `.env` está en `.gitignore`. Nunca lo commitees. Usa `.env.example` como plantilla.
+
+### 2. MongoDB Local con Docker
 
 ```bash
 docker run -d -p 27017:27017 --name mongodb mongo:latest
@@ -68,17 +70,10 @@ docker run -d -p 27017:27017 --name mongodb mongo:latest
 ## Ejecución
 
 ```bash
-# Compilar
-./gradlew build
-
-# Desarrollo (hot reload)
-./gradlew bootRun
-
-# Tests
-./gradlew test
-
-# Limpiar
-./gradlew clean
+./gradlew build         # Compilar
+./gradlew bootRun       # Desarrollo (hot reload)
+./gradlew test          # Tests
+./gradlew clean         # Limpiar
 ```
 
 La aplicación arranca en **http://localhost:8080**
@@ -86,11 +81,11 @@ La aplicación arranca en **http://localhost:8080**
 ### Docker
 
 ```bash
-docker build -t karate-cards-api:latest .
+docker build -t karate-master-duel-api:latest .
 docker run -d -p 8080:8080 \
   -e MONGODB_URI=mongodb://host.docker.internal:27017 \
   --name karate-api \
-  karate-cards-api:latest
+  karate-master-duel-api:latest
 ```
 
 ---
@@ -127,12 +122,13 @@ DELETE /api/v1/cards/{id}         — Eliminar carta
 ### Juego — `/api/v1/games` (requiere JWT)
 
 ```
-POST   /api/v1/games              — Crear partida { player1Id }
-POST   /api/v1/games/{id}/join    — Unirse { playerId }
-POST   /api/v1/games/{id}/play    — Jugar carta { playerId, cardId, targetPlayerId? }
-GET    /api/v1/games/{id}         — Estado de la partida
-GET    /api/v1/games/available    — Partidas en espera
-GET    /api/v1/games/player/{pid} — Partidas de un jugador
+POST   /api/v1/games                — Crear partida { player1Id }
+POST   /api/v1/games/{id}/join      — Unirse { playerId }
+POST   /api/v1/games/{id}/action    — Enviar acción { playerId, action, cardId, ... }
+GET    /api/v1/games/{id}           — Estado de la partida (con manos, HP, log, fase)
+GET    /api/v1/games/{id}/state     — Estado formateado por jugador (oculta mano rival)
+GET    /api/v1/games/available      — Partidas en espera
+GET    /api/v1/games/player/{pid}   — Partidas de un jugador
 ```
 
 ### Jugadores — `/api/v1/players` (requiere JWT)
@@ -148,9 +144,6 @@ GET /api/v1/players/username/{usr} — Por username
 ```
 GET /api/v1/health    — Estado de la API
 GET /actuator/health  — Health de Spring Boot Actuator
-GET /actuator/metrics — Métricas
-GET /actuator/info    — Información
-GET /actuator/prometheus — Métricas Prometheus
 ```
 
 ---
@@ -161,7 +154,46 @@ GET /actuator/prometheus — Métricas Prometheus
 2. Inclúyelo en el header: `Authorization: Bearer <token>`
 3. En Swagger UI: botón **Authorize** → `Bearer <token>`
 
-**Nota:** Actualmente la cadena de seguridad usa HTTP Basic como fallback. El filtro JWT para validar tokens Bearer en cada request está pendiente de integrar (`JwtAuthenticationFilter` no está registrado en `SecurityConfig`).
+---
+
+## Motor de Juego (`GameEngine.kt`)
+
+El motor de juego en Kotlin replica la misma lógica que el motor JavaScript del frontend. Es una máquina de estados pura (sin efectos secundarios) que recibe el estado actual y devuelve el nuevo estado.
+
+### Funciones principales
+
+| Función | Descripción |
+|---|---|
+| `initGame` | Inicializa partida: mazo barajado, 5 cartas a cada jugador, fase ACTION |
+| `drawCard` | Rellena la mano hasta 5 cartas (recicla descartes si el mazo se agota) |
+| `playBasicAttack` | Juega una carta Waza, aplica defensa, descarta la carta, daña al rival |
+| `playKata` | Valida secuencia Rei+movimientos, aplica kata, defensa, daño, chequea Ippon |
+| `playSpecial` | Mokuso (purifica manos) o Kuzushi (descarta Kata rival) |
+| `actionDiscard` | Descarte voluntario desde fase ACTION, termina el turno |
+| `discardCard` | Descarte forzado desde fase DISCARD (skip+mano llena), termina el turno |
+| `skipAction` | Mantener guardia. Si mano llena, fuerza DISCARD; si no, termina el turno |
+| `endTurn` | Cambia turno, resetea `revealedToOpponent`, determina fase siguiente |
+
+### Sistema de Defensa
+
+Al recibir un ataque, el defensor bloquea automáticamente si tiene **Esquiva** (prioridad) o **Uke** en mano:
+
+| Carta | Reducción base |
+|---|---|
+| Esquiva | -2 daño |
+| Uke | -1 daño |
+
+Bonificador adicional: `+1 cada 3 katas ejecutados por el defensor`. La carta de bloqueo se descarta y un mensaje en el log indica la defensa. Los Katas de nivel **Superior** son imbloqueables.
+
+### Fases del Turno
+
+```
+DRAW → ACTION → endTurn → (siguiente jugador) → DRAW → ...
+```
+
+- **DRAW**: roba cartas hasta tener 5. Si ya tiene 5, salta a ACTION.
+- **ACTION**: ataque, kata, especial, descartar voluntariamente, o mantener guardia.
+- **DISCARD**: solo forzado al hacer "Mantener guardia" con mano llena.
 
 ---
 
@@ -171,40 +203,37 @@ GET /actuator/prometheus — Métricas Prometheus
 
 ```kotlin
 id: String
-player1Id: String
-player2Id: String?            // null hasta que se une el 2º
-status: GameStatus            // WAITING | IN_PROGRESS | COMPLETED | CANCELLED
-currentPlayerId: String?      // a quién le toca
-player1Resistance: Int        // default 20 (en creación default 100 — por corregir)
-player2Resistance: Int
+player1Id / player2Id: String
+status: GameStatus       // WAITING | IN_PROGRESS | COMPLETED | CANCELLED
+currentPlayerId: String?
+player1Resistance / player2Resistance: Int  // HP (default 20)
 winnerId: String?
-victoryType: VictoryType?     // DESGASTE | IPPON
+victoryType: VictoryType?   // DESGASTE | IPPON
+deck: List<GameCard>         // Mazo restante
+player1State / player2State: PlayerState?  // Mano, descarte, katas completados
+phase: GamePhase             // DRAW | ACTION | DISCARD
+log: List<LogEntry>          // Historial visible (40 entradas máx)
+turnNumber: Int
 createdAt / updatedAt / completedAt: LocalDateTime
 ```
 
-> ⚠️ El modelo `Game` actual solo almacena HP. El plan multijugador contempla expandirlo con `deck`, `player1State`, `player2State`, `phase`, `log` y `turnNumber`.
-
-### Colección `cards`
+### PlayerState
 
 ```kotlin
-id: String
+playerId: String
 name: String
-type: CardType         // WAZA | REI | KATA | FLUIDEZ | CONTROL
-description: String
-value: Int
-beltLevel: BeltLevel   // WHITE..BLACK
-connections: List<String>
-isActive: Boolean
+hp: Int
+hand / discard: List<GameCard>
+completedLevels: Set<String>
+completedKatas: List<String>
+revealedToOpponent: Boolean
 ```
 
-### Colección `players`
+### LogEntry
 
 ```kotlin
-id: String
-username / email / password (hash)
-resistance: Int (default 20)
-currentBelt / completedKatas
-stats: PlayerStats (gamesPlayed, gamesWon, ipponsScored, perfectKatas)
+message: String      // Texto visible en el registro
+kind: String         // info | hit | kata | ippon | warn | special | block
 ```
 
 ---
@@ -217,32 +246,25 @@ stats: PlayerStats (gamesPlayed, gamesWon, ipponsScored, perfectKatas)
 | CRUD de cartas | ✅ Completo |
 | CRUD de jugadores | ✅ Completo |
 | Auth (registro + login + JWT) | ✅ Implementado |
-| Filtro JWT en Security Chain | ❌ Pendiente |
 | Crear / unirse a partida | ✅ Implementado |
-| Motor de juego (`playCard`) | ⬜ **Stub vacío** — sin lógica de juego |
-| Tests | ❌ No escritos (`src/test/` vacío) |
-| Docker | ✅ Multi-stage, non-root user, health check |
+| **Motor de juego (`GameEngine.kt`)** | ✅ **Completo** |
+| Defensa automática (Esquiva/Uke) | ✅ Implementada |
+| Katas (Heian, Sentei, Superior) | ✅ Implementados |
+| Victoria por desgaste e Ippon | ✅ Implementado |
+| Reciclaje de mazo | ✅ Implementado |
+| Sincronizado con frontend (`engine.js`) | ✅ Ambos engines replican la misma lógica |
+| Endpoint `/action` con lógica real | ✅ Implementado |
+| `GameStateResponse` con datos por jugador | ✅ Implementado |
+| Tests | ❌ No escritos |
+| Docker | ✅ Multi-stage, non-root |
 | Swagger / OpenAPI | ✅ Configurado |
-| Modo multijugador online | 📄 Plan definido en `karate_master_multiplayer_plan.md` |
-
-### Próximos pasos (ver plan multijugador)
-
-El documento [`karate_master_multiplayer_plan.md`](../karate_master_multiplayer_plan.md) detalla la implementación en 10 fases:
-
-1. Modelos `GameCard`, `PlayerState`, `GamePhase`
-2. Expandir modelo `Game` con mazo, manos, fase, log
-3. Portar el motor de juego (`engine.js` → `GameEngine.kt`)
-4. `GameActionRequest` + DTOs de estado
-5. `GameService` con lógica real
-6. Endpoints actualizados (GET con `playerId`, POST `/action`)
-7. ~~Frontend: lobby~~ (corresponde al frontend)
 
 ---
 
 ## Estructura del Proyecto
 
 ```
-karate-cards-master-api/
+karate-master-duel-api/
 ├── src/main/kotlin/com/karate/api/
 │   ├── KarateCardsMasterApplication.kt     # Entry point
 │   ├── config/
@@ -254,23 +276,26 @@ karate-cards-master-api/
 │   │   ├── AuthController.kt               # /api/v1/auth
 │   │   ├── CardController.kt               # /api/v1/cards
 │   │   ├── GameController.kt               # /api/v1/games
-│   │   ├── GlobalExceptionHandler.kt       # Manejador global de errores
+│   │   ├── GlobalExceptionHandler.kt       # Errores globales
 │   │   ├── HealthController.kt             # /api/v1/health
 │   │   └── PlayerController.kt             # /api/v1/players
-│   ├── dto/DTOs.kt                         # Todos los request/response
+│   ├── dto/DTOs.kt                         # Request/Response DTOs
 │   ├── model/
-│   │   ├── Card.kt                         # Entidad carta + enums
-│   │   ├── Game.kt                         # Entidad partida + enums
-│   │   └── Player.kt                       # Entidad jugador + stats
+│   │   ├── Card.kt                         # CardDef, GameCard, enums
+│   │   ├── Game.kt                         # Game + enums (GameStatus, GamePhase, VictoryType)
+│   │   ├── Player.kt                       # Player + PlayerStats
+│   │   ├── PlayerState.kt                  # Estado de jugador en partida
+│   │   └── LogEntry.kt                     # Entrada de log
 │   ├── repository/
 │   │   ├── CardRepository.kt
 │   │   ├── GameRepository.kt
 │   │   └── PlayerRepository.kt
 │   └── service/
 │       ├── CardService.kt
-│       ├── GameService.kt                  # playCard() es stub
+│       ├── GameEngine.kt                   # Motor de juego (puro, sin efectos)
+│       ├── GameService.kt                  # Orquestación de partidas
 │       └── PlayerService.kt
-├── src/test/kotlin/                        # Vacío
+├── src/test/kotlin/
 ├── build.gradle.kts
 ├── Dockerfile
 ├── .env / .env.example
@@ -281,7 +306,7 @@ karate-cards-master-api/
 
 ## Proyecto Relacionado
 
-El frontend del juego está en [`karate-master-duel/`](../karate-master-duel/): React 19 + TanStack Start + TailwindCSS v4 con motor de juego completo en JavaScript (hot-seat). Pendiente de conectar con esta API para el modo multijugador.
+El frontend del juego está en [`karate-master-duel/`](../karate-master-duel/): React 19 + TanStack Start + TailwindCSS v4, con motor de juego sincronizado en JavaScript para modo local y conexión online con esta API.
 
 ---
 
