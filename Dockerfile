@@ -1,4 +1,4 @@
-FROM gradle:8.12-jdk21-alpine AS build
+FROM gradle:jdk21-alpine AS build
 WORKDIR /app
 
 COPY --chown=gradle:gradle build.gradle.kts settings.gradle.kts gradle.properties* ./
