@@ -21,7 +21,7 @@ data class CardDef(
 
 object GameEngine {
 
-    const val HAND_LIMIT = 5
+    const val HAND_LIMIT = 6
     const val START_HP = 20
 
     val LEVEL_ORDER = listOf("heian", "sentei", "superior")
