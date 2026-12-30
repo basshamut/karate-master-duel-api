@@ -116,6 +116,7 @@ class SecurityAndOpenApiIntegrationTest {
 
         assertTrue(response.contains("bearerAuth"))
         assertFalse(response.contains("http://localhost:8080"))
+        assertTrue(response.contains("\"url\":\"/\""))
     }
 
     companion object {

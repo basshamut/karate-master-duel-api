@@ -50,9 +50,12 @@ class OpenApiConfig {
                 )
             )
 
-        if (serverUrl.isNotBlank()) {
-            api.servers(listOf(Server().url(serverUrl).description("Configured server")))
+        val servers = if (serverUrl.isNotBlank()) {
+            listOf(Server().url(serverUrl).description("Configured server"))
+        } else {
+            listOf(Server().url("/").description("Current server"))
         }
+        api.servers(servers)
 
         return api
     }
