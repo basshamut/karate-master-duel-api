@@ -3,14 +3,23 @@ package com.karate.api.config
 import com.karate.api.model.*
 import com.karate.api.repository.CardRepository
 import jakarta.annotation.PostConstruct
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Component
 import java.util.UUID
 
 @Component
-class SeedDataConfig(private val cardRepository: CardRepository) {
+class SeedDataConfig(
+    private val cardRepository: CardRepository,
+    @Value("\${SEED_DATA_ENABLED:true}") private val seedEnabled: Boolean
+) {
 
     @PostConstruct
     fun seed() {
+        if (!seedEnabled) {
+            println("📦 Card seeding disabled (SEED_DATA_ENABLED=false). Skipping.")
+            return
+        }
+
         if (cardRepository.count() > 0) {
             println("📦 Cards collection already seeded (${cardRepository.count()} documents). Skipping.")
             return

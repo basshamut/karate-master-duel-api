@@ -1,6 +1,6 @@
 # Karate Master Duel API
 
-API REST para el juego de cartas táctico **Karate Master**, basado en Karate Shotokan. Construida con Kotlin + Spring Boot 4.0 + MongoDB.
+API REST para el juego de cartas táctico **Karate Master**, basado en Karate Shotokan. Construida con Kotlin + Spring Boot 4.0 + PostgreSQL (documentos JSONB).
 
 Motor de juego completo en Kotlin, sincronizado con el frontend (`engine.js`). Soporta modo multijugador online con lobby, polling de estado y acciones vía HTTP.
 
@@ -13,7 +13,9 @@ Motor de juego completo en Kotlin, sincronizado con el frontend (`engine.js`). S
 | **Kotlin** | 2.2.21 | Lenguaje principal |
 | **Spring Boot** | 4.0.6 | Framework Web |
 | **Spring Security** | 7.x (via Boot 4.0.6) | Autenticación y autorización |
-| **Spring Data MongoDB** | 5.6.5 | Acceso a datos |
+| **Spring JDBC** | — | Acceso a datos JSONB |
+| **PostgreSQL** | 17 | Base de datos documental JSONB |
+| **Flyway** | — | Versionado del esquema SQL |
 | **JJWT** | 0.12.6 | Tokens JWT |
 | **SpringDoc OpenAPI** | 2.8.6 | Documentación Swagger |
 | **Dotenv Java** | 3.0.2 | Variables de entorno |
@@ -29,8 +31,8 @@ Motor de juego completo en Kotlin, sincronizado con el frontend (`engine.js`). S
 
 - **Java 21** o superior
 - **Gradle 9.4** (incluido como `gradlew`)
-- **MongoDB** (local o Atlas)
-- **Docker** (opcional)
+- **Docker** y **Docker Compose** para el PostgreSQL local y los tests
+- **PostgreSQL 17** (incluido en `docker-compose.yml` en la raíz)
 
 ---
 
@@ -43,27 +45,42 @@ Copia `.env.example` a `.env` y ajusta los valores:
 ```env
 APP_NAME=karate-master-duel-api
 
-MONGODB_URI=mongodb://localhost:27017
-MONGODB_DATABASE=karate_cards_master_dev
+DB_URL=jdbc:postgresql://localhost:5432/karate_cards_master_dev
+DB_USER=karate
+DB_PASSWORD=karate
 
 SECURITY_USER_NAME=admin
 SECURITY_USER_PASSWORD=admin123
 
 SERVER_PORT=8080
 
-JWT_SECRET=your-super-secret-jwt-key-change-this-in-production
+JWT_SECRET=your-super-secret-jwt-key-change-this-in-production-1234567890
 JWT_EXPIRATION=86400000
 
 LOG_LEVEL_APP=DEBUG
 ```
 
 > ⚠️ El archivo `.env` está en `.gitignore`. Nunca lo commitees. Usa `.env.example` como plantilla.
+>
+> `MONGODB_URI` y `MONGODB_DATABASE` ya no los usa la API en runtime; solo los lee el script de migración desde el `.env` que se le indique.
 
-### 2. MongoDB Local con Docker
+### 2. PostgreSQL Local con Docker Compose
+
+Desde la raíz del proyecto:
 
 ```bash
-docker run -d -p 27017:27017 --name mongodb mongo:latest
+docker compose up -d postgres
+docker compose ps
+docker compose exec postgres pg_isready -U karate -d karate_cards_master_dev
 ```
+
+Para detenerlo:
+
+```bash
+docker compose down
+```
+
+El esquema lo gestiona Flyway con las migraciones SQL de `src/main/resources/db/migration/`. Al arrancar la aplicación se aplican automáticamente y se registran en `flyway_schema_history`.
 
 ---
 
@@ -72,7 +89,7 @@ docker run -d -p 27017:27017 --name mongodb mongo:latest
 ```bash
 ./gradlew build         # Compilar
 ./gradlew bootRun       # Desarrollo (hot reload)
-./gradlew test          # Tests
+./gradlew test          # Tests (incluye Testcontainers PostgreSQL)
 ./gradlew clean         # Limpiar
 ```
 
@@ -83,10 +100,57 @@ La aplicación arranca en **http://localhost:8080**
 ```bash
 docker build -t karate-master-duel-api:latest .
 docker run -d -p 8080:8080 \
-  -e MONGODB_URI=mongodb://host.docker.internal:27017 \
+  -e DB_URL=jdbc:postgresql://host.docker.internal:5432/karate_cards_master_dev \
+  -e DB_USER=karate \
+  -e DB_PASSWORD=karate \
   --name karate-api \
   karate-master-duel-api:latest
 ```
+
+---
+
+## Migración MongoDB → PostgreSQL
+
+El script `scripts/migrate_mongo_to_postgres.py` importa las colecciones `cards`, `players` y `games` desde MongoDB a las tablas JSONB de PostgreSQL. Lee `MONGODB_URI` y `MONGODB_DATABASE` del archivo `.env` indicado por `--env-file` (por defecto el `.env` de la raíz del proyecto) y `DB_URL`, `DB_USER` y `DB_PASSWORD` para PostgreSQL. Las variables de entorno del proceso tienen prioridad sobre el archivo.
+
+Flujo local recomendado:
+
+```bash
+# 1. Levantar PostgreSQL local (desde la raíz)
+docker compose up -d postgres
+
+# 2. Aplicar el esquema con Flyway sin ejecutar el seed de cartas todavía
+cd karate-master-duel-api
+SEED_DATA_ENABLED=false ./gradlew bootRun
+# Esperar a que arranque y detener con Ctrl+C
+
+# 3. Preparar el entorno Python del script
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r scripts/requirements.txt
+
+# 4. Validar sin escribir en PostgreSQL
+python scripts/migrate_mongo_to_postgres.py --env-file ../.env --dry-run
+
+# 5. Ejecutar la migración y reconciliación
+python scripts/migrate_mongo_to_postgres.py --env-file ../.env
+
+# 6. Arrancar la API normalmente
+./gradlew bootRun
+```
+
+Si tus variables de MongoDB están en `karate-master-duel-api/.env`, usa `--env-file .env` en lugar de `--env-file ../.env`.
+
+El script:
+
+- Conserva los `_id` de MongoDB como `id` (los `ObjectId` se convierten a texto hexadecimal).
+- Elimina `_class` y convierte fechas BSON a ISO-8601.
+- Conserva los objetos anidados de jugadores y partidas.
+- Valida todos los documentos antes de escribir y ejecuta la inserción en una transacción.
+- Es idempotente: una segunda ejecución no duplica filas.
+- Compara los conteos de origen y destino y termina con error si no coinciden.
+
+Respaldo y rollback: antes de migrar, genera un respaldo con `mongodump` usando `MONGODB_URI` y `MONGODB_DATABASE`; conserva la imagen anterior de la API y el respaldo hasta validar los smoke tests. Ante un fallo, vuelve a desplegar la imagen anterior y restaura MongoDB si es necesario.
 
 ---
 
@@ -197,9 +261,11 @@ DRAW → ACTION → endTurn → (siguiente jugador) → DRAW → ...
 
 ---
 
-## Modelo de Datos (MongoDB)
+## Modelo de Datos (PostgreSQL JSONB)
 
-### Colección `games`
+Cada colección se almacena como una tabla documental (`cards`, `players`, `games`) con `id TEXT PRIMARY KEY` y `data JSONB NOT NULL`. Los índices de expresión cubren las consultas por tipo, cinturón, estado, usuario, correo, jugadores y ganador.
+
+### Documento `games`
 
 ```kotlin
 id: String
@@ -255,7 +321,7 @@ kind: String         // info | hit | kata | ippon | warn | special | block
 | Sincronizado con frontend (`engine.js`) | ✅ Ambos engines replican la misma lógica |
 | Endpoint `/action` con lógica real | ✅ Implementado |
 | `GameStateResponse` con datos por jugador | ✅ Implementado |
-| Tests | ❌ No escritos |
+| Tests | ✅ Integración PostgreSQL con Testcontainers |
 | Docker | ✅ Multi-stage, non-root |
 | Swagger / OpenAPI | ✅ Configurado |
 
@@ -287,6 +353,8 @@ karate-master-duel-api/
 │   │   ├── PlayerState.kt                  # Estado de jugador en partida
 │   │   └── LogEntry.kt                     # Entrada de log
 │   ├── repository/
+│   │   ├── JsonbDocumentMapper.kt          # Serialización Jackson para JSONB
+│   │   ├── JsonbDocumentStore.kt           # Acceso JDBC genérico a JSONB
 │   │   ├── CardRepository.kt
 │   │   ├── GameRepository.kt
 │   │   └── PlayerRepository.kt
@@ -295,7 +363,13 @@ karate-master-duel-api/
 │       ├── GameEngine.kt                   # Motor de juego (puro, sin efectos)
 │       ├── GameService.kt                  # Orquestación de partidas
 │       └── PlayerService.kt
-├── src/test/kotlin/
+├── src/main/resources/db/migration/
+│   └── V1__create_document_tables.sql      # Esquema Flyway
+├── src/test/kotlin/                        # Tests de integración PostgreSQL
+├── scripts/
+│   ├── migrate_mongo_to_postgres.py        # Migración MongoDB → PostgreSQL
+│   ├── requirements.txt
+│   └── tests/
 ├── build.gradle.kts
 ├── Dockerfile
 ├── .env / .env.example
@@ -315,8 +389,10 @@ El frontend del juego está en [`karate-master-duel/`](../karate-master-duel/): 
 | Problema | Solución |
 |---|---|
 | `Port 8080 already in use` | Cambiar `SERVER_PORT` en `.env` |
-| No conecta a MongoDB | Verificar que MongoDB corra (`mongosh`) y que `MONGODB_URI` sea correcta |
-| `.env` no se carga | Asegurar que está en la raíz del proyecto; reiniciar la app |
+| No conecta a PostgreSQL | Verificar `docker compose ps`, `DB_URL`, `DB_USER` y `DB_PASSWORD` |
+| Flyway no aplica el esquema | Revisar `flyway_schema_history` y los logs de arranque |
+| La migración no encuentra MongoDB | Revisar `--env-file` y que `.env` tenga `MONGODB_URI` y `MONGODB_DATABASE` |
+| `.env` no se carga | Asegurar que está en `karate-master-duel-api/` o pasar `--env-file` al script; reiniciar la app |
 | JWT expirado | Obtener nuevo token via `/api/v1/auth/login` |
 
 ---
