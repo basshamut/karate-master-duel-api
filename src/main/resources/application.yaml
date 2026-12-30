@@ -31,6 +31,7 @@ management:
 # Server Configuration
 server:
   port: ${SERVER_PORT}
+  forward-headers-strategy: framework
   error:
     include-message: always
     include-binding-errors: always
