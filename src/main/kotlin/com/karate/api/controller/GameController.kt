@@ -3,6 +3,7 @@ package com.karate.api.controller
 import com.karate.api.dto.*
 import com.karate.api.service.GameService
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.security.SecurityRequirement
 import io.swagger.v3.oas.annotations.tags.Tag
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.*
@@ -10,6 +11,7 @@ import org.springframework.web.bind.annotation.*
 @RestController
 @RequestMapping("/api/v1/games")
 @Tag(name = "Games", description = "Game management endpoints")
+@SecurityRequirement(name = "bearerAuth")
 class GameController(private val gameService: GameService) {
 
     @PostMapping

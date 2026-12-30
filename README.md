@@ -49,15 +49,15 @@ DB_URL=jdbc:postgresql://localhost:5432/karate_cards_master_dev
 DB_USER=karate
 DB_PASSWORD=karate
 
-SECURITY_USER_NAME=admin
-SECURITY_USER_PASSWORD=admin123
-
 SERVER_PORT=8080
 
 JWT_SECRET=your-super-secret-jwt-key-change-this-in-production-1234567890
 JWT_EXPIRATION=86400000
 
 LOG_LEVEL_APP=DEBUG
+
+# Opcional: si se omite, Swagger usa el origen actual de la API
+# OPENAPI_SERVER_URL=https://api-karate-master-dev.webtechnologysoftware.net
 ```
 
 > ⚠️ El archivo `.env` está en `.gitignore`. Nunca lo commitees. Usa `.env.example` como plantilla.
@@ -160,6 +160,10 @@ Respaldo y rollback: antes de migrar, genera un respaldo con `mongodump` usando 
 |---|---|
 | Swagger UI | `http://localhost:8080/swagger-ui.html` |
 | OpenAPI JSON | `http://localhost:8080/v3/api-docs` |
+
+Swagger usa por defecto el origen desde el que se abre la documentación, por lo que funciona tanto en local como en producción. Si necesitas fijar una URL pública concreta, define `OPENAPI_SERVER_URL` en el entorno.
+
+Los endpoints de cartas, jugadores y partidas requieren un JWT válido (`Authorization: Bearer <token>`); el botón **Authorize** de Swagger está disponible con el esquema `bearerAuth`.
 
 ---
 

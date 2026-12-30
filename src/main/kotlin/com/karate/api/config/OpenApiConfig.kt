@@ -1,9 +1,11 @@
 package com.karate.api.config
 
+import io.swagger.v3.oas.models.Components
 import io.swagger.v3.oas.models.OpenAPI
 import io.swagger.v3.oas.models.info.Contact
 import io.swagger.v3.oas.models.info.Info
 import io.swagger.v3.oas.models.info.License
+import io.swagger.v3.oas.models.security.SecurityScheme
 import io.swagger.v3.oas.models.servers.Server
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
@@ -15,9 +17,12 @@ class OpenApiConfig {
     @Value("\${spring.application.name}")
     private lateinit var appName: String
 
+    @Value("\${OPENAPI_SERVER_URL:}")
+    private var serverUrl: String = ""
+
     @Bean
     fun openAPI(): OpenAPI {
-        return OpenAPI()
+        val api = OpenAPI()
             .info(
                 Info()
                     .title("Karate Cards Master API")
@@ -34,10 +39,21 @@ class OpenApiConfig {
                             .url("https://www.apache.org/licenses/LICENSE-2.0")
                     )
             )
-            .servers(
-                listOf(
-                    Server().url("http://localhost:8080").description("Development server")
+            .components(
+                Components().addSecuritySchemes(
+                    "bearerAuth",
+                    SecurityScheme()
+                        .name("bearerAuth")
+                        .type(SecurityScheme.Type.HTTP)
+                        .scheme("bearer")
+                        .bearerFormat("JWT")
                 )
             )
+
+        if (serverUrl.isNotBlank()) {
+            api.servers(listOf(Server().url(serverUrl).description("Configured server")))
+        }
+
+        return api
     }
 }

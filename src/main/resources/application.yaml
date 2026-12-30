@@ -15,12 +15,6 @@ spring:
   jackson:
     default-property-inclusion: non_null
 
-  # Spring Security Configuration
-  security:
-    user:
-      name: ${SECURITY_USER_NAME}
-      password: ${SECURITY_USER_PASSWORD}
-
 # Actuator Configuration
 management:
   endpoints:
